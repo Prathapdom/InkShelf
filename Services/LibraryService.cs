@@ -13,8 +13,14 @@ public sealed class LibraryService
     private readonly string _root = Environment.GetEnvironmentVariable("INKSHELF_DATA_DIR")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InkShelf");
     private string LibraryFile => Path.Combine(_root, "library.json");
+    private string BackupFile => Path.Combine(_root, "library.backup.json");
     private string ComicsFolder => Path.Combine(_root, "Comics");
     private string CacheFolder => Path.Combine(_root, "Cache");
+
+    private bool _keepFileAsIs;
+
+    /// <summary>What went wrong with the last load, in words for the user; null when it was fine.</summary>
+    public string? LoadProblem { get; private set; }
 
     public LibraryService()
     {
@@ -24,24 +30,73 @@ public sealed class LibraryService
 
     public async Task<List<ComicBook>> LoadAsync()
     {
-        if (!File.Exists(LibraryFile)) return [];
+        LoadProblem = null;
+        _keepFileAsIs = false;
+        if (!File.Exists(LibraryFile)) return File.Exists(BackupFile) ? await LoadBackupAsync("The library file was missing") : [];
         try
         {
-            await using var stream = File.OpenRead(LibraryFile);
-            return await JsonSerializer.DeserializeAsync<List<ComicBook>>(stream) ?? [];
+            var books = await ReadAsync(LibraryFile);
+            // This copy is known to be readable, so it is what a damaged file is restored from.
+            if (books.Count > 0) try { File.Copy(LibraryFile, BackupFile, true); } catch { }
+            return books;
         }
-        catch { return []; }
+        catch (JsonException)
+        {
+            // Keep the damaged file: the next save would replace it, and its contents may still be of use.
+            try { File.Move(LibraryFile, Path.Combine(_root, $"library.damaged-{DateTime.Now:yyyyMMdd-HHmmss}.json"), true); }
+            catch { _keepFileAsIs = true; }
+            return await LoadBackupAsync("The library file was damaged");
+        }
+        catch (Exception ex)
+        {
+            // Locked or not readable right now, not damaged: show nothing rather than save an empty list over it.
+            _keepFileAsIs = true;
+            LoadProblem = $"The library file could not be opened ({ex.Message.TrimEnd('.')}). It has not been changed, and nothing will be saved until InkShelf is restarted.";
+            return [];
+        }
+    }
+
+    private static async Task<List<ComicBook>> ReadAsync(string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var stream = File.OpenRead(path);
+                return await JsonSerializer.DeserializeAsync<List<ComicBook>>(stream) ?? throw new JsonException("The file holds no list.");
+            }
+            catch (IOException) when (attempt < 5) { await Task.Delay(200); } // a virus scanner or backup may hold it for a moment
+        }
+    }
+
+    private async Task<List<ComicBook>> LoadBackupAsync(string reason)
+    {
+        try
+        {
+            var books = await ReadAsync(BackupFile);
+            LoadProblem = $"{reason}, so your shelf was restored from the last good copy. The newest comics or reading progress may be missing.";
+            return books;
+        }
+        catch
+        {
+            LoadProblem = $"{reason} and there is no good copy to restore. Your comic files are still in {ComicsFolder}, so you can import them again.";
+            return [];
+        }
     }
 
     public async Task SaveAsync(IEnumerable<ComicBook> books)
     {
+        if (_keepFileAsIs) return;
         await _saveGate.WaitAsync();
         try
         {
             Directory.CreateDirectory(_root);
             var temp = LibraryFile + ".tmp";
             await using (var stream = File.Create(temp))
+            {
                 await JsonSerializer.SerializeAsync(stream, books, new JsonSerializerOptions { WriteIndented = true });
+                await Task.Run(() => stream.Flush(true)); // on the disk before it takes the old file's place, so a power cut can't leave it empty
+            }
             File.Move(temp, LibraryFile, true);
         }
         finally { _saveGate.Release(); }

@@ -24,7 +24,7 @@ It covers the library, reading modes, progress tracking and fully offline Japane
 |---|---|
 | UI | WinUI 3 (Windows App SDK 2.4), XAML, custom page-curl composition animation |
 | Language | C# 12 / .NET 8, nullable enabled |
-| Storage | JSON library and settings under `%LOCALAPPDATA%\InkShelf`, managed offline copies of imported comics |
+| Storage | JSON library and settings under `%LOCALAPPDATA%\InkShelf`, a last good copy the library is restored from if its file is damaged, managed offline copies of imported comics |
 | Security | Windows Credential Locker for the OAuth token; zip-slip and zip-bomb safe extraction |
 | Offline ML | Python worker process (ONNX Runtime, manga-ocr, Argos Translate / CTranslate2, RapidOCR, OpenCV) driven from C# over stdin/stdout |
 | Tracking | Provider-neutral `ITrackerProvider` interface with an AniList implementation |

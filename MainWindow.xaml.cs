@@ -108,6 +108,7 @@ public sealed partial class MainWindow : Window
             _books.Add(book);
         }
         RefreshLibrary();
+        if (_libraryService.LoadProblem is { } problem) ShowMessage("There was a problem with your library", problem, InfoBarSeverity.Warning);
     }
 
     private async void Appearance_SelectionChanged(object sender, SelectionChangedEventArgs e)
